@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kronto Setup Wizard — Prototype</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+    body { font-family: Inter, -apple-system, BlinkMacSystemFont, sans-serif; background: #f9fafb; margin: 0; padding: 0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useCallback, useEffect } = React;
+
+/**
+ * Kronto Setup Wizard — Interactive Prototype
+ *
+ * A React component that simulates the full 7-step guided tour overlay
+ * using Kronto design tokens. Drop into any React + Tailwind environment.
+ *
+ * Steps: Roles → Clock-in → Overtime → Alerts → Pay & Approvals → Tips → Review
+ *
+ * Related files:
+ *   PRD_Setup_Wizard.md          — Full product spec, user stories, open items
+ *   setup-wizard-overlay.js      — Injectable JS overlay for live Kronto pages
+ */
+
+/*
+  Kronto Design Tokens:
+  - Font: Inter
+  - Brand: #0156ff
+  - Text Primary: #28292D
+  - Text Secondary: #525361
+  - Text Dim: #8e8e8f
+  - Border: #b9babf
+  - Alert: #dd1b0a
+  - Toggle: gray-900 track, white thumb
+  - Sections: border-t, chevron expand/collapse, text-[20px] font-bold titles
+  - Buttons: rounded-md, font-bold, focus:ring-2 ring-[#0156ff]
+  - Inputs: w-48, rounded-md, border-gray-300
+*/
+
+// --- Constants ---
+const BRAND = "#0156ff";
+
+const STEPS = [
+  { key: "roles", label: "Roles", route: "/organization/jobs", section: null },
+  { key: "clockin", label: "Clock-in", route: "/settings", section: "clocking" },
+  { key: "overtime", label: "Overtime", route: "/settings", section: "general" },
+  { key: "alerts", label: "Alerts", route: "/settings", section: "alerts" },
+  { key: "pay", label: "Pay & Approvals", route: "/settings", section: "pay" },
+  { key: "tips", label: "Tips", route: "/settings", section: "tips" },
+  { key: "review", label: "Review", route: null, section: null },
+];
+
+const GUIDANCE = [
+  {
+    title: "Step 1 of 7: Roles & Positions",
+    instruction: "Review your roles below. Click into each role to configure break rules, tip eligibility, and desktop access. Add any missing roles.",
+  },
+  {
+    title: "Step 2 of 7: Clock-in Method",
+    instruction: "Choose how your employees will clock in — phone app, shared tablet, or both. If you choose tablet, PINs will be auto-generated for each employee.",
+  },
+  {
+    title: "Step 3 of 7: Overtime Rules",
+    instruction: "Set your overtime thresholds so hours are calculated correctly for payroll. Weekly overtime at 40 hours is already enabled.",
+    nudge: "Overtime rules vary by state. If your locations are in California, Colorado, or other states with daily overtime laws, make sure to enable daily overtime.",
+  },
+  {
+    title: "Step 4 of 7: Alerts & Warnings",
+    instruction: "For each alert, choose: Warning (non-blocking notification), Violation (blocks the action), or Off. We've set sensible defaults — review and adjust.",
+  },
+  {
+    title: "Step 5 of 7: Pay Period & Approvals",
+    instruction: "Set your pay period length and start date, then review how time cards get approved. Default: each team member's manager approves time cards before payroll export.",
+  },
+  {
+    title: "Step 6 of 7: Tips",
+    instruction: "Do you pool or share tips? If yes, configure your tip rules below. If not, click \"Done\" to skip — you can set this up later.",
+  },
+  {
+    title: "Review & Confirm",
+    instruction: "Here's a summary of your setup. Review everything and click Get Started when you're ready.",
+  },
+];
+
+const MOCK_ROLES = [
+  { id: 1, name: "Barista", tipEligible: true, desktopAccess: false, breakRulesConfigured: true },
+  { id: 2, name: "Shift Lead", tipEligible: true, desktopAccess: true, breakRulesConfigured: true },
+  { id: 3, name: "Kitchen", tipEligible: false, desktopAccess: false, breakRulesConfigured: false },
+];
+
+const MOCK_EMPLOYEES = [
+  { id: 1, name: "Sarah Chen", role: "Barista", pin: "4829" },
+  { id: 2, name: "Marcus Johnson", role: "Shift Lead", pin: "7153" },
+  { id: 3, name: "Aisha Patel", role: "Barista", pin: "3947" },
+  { id: 4, name: "Diego Ramirez", role: "Kitchen", pin: "6281" },
+  { id: 5, name: "Emma Wilson", role: "Barista", pin: "5034" },
+  { id: 6, name: "Jordan Lee", role: "Shift Lead", pin: "8472" },
+];
+
+const ALERT_ITEMS = [
+  { id: "ot_warning", name: "Overtime warnings", cat: "Compliance", def: "warning" },
+  { id: "missed_break", name: "Missed break alerts", cat: "Compliance", def: "warning" },
+  { id: "expired_cert", name: "Expired certifications", cat: "Compliance", def: "violation" },
+  { id: "minor_labor", name: "Minor labor law thresholds", cat: "Compliance", def: "violation" },
+  { id: "overlap", name: "Overlapping shifts", cat: "Scheduling", def: "violation" },
+  { id: "clopening", name: "Clopening violations", cat: "Scheduling", def: "warning" },
+  { id: "max_consec", name: "Max consecutive workdays", cat: "Scheduling", def: "warning" },
+  { id: "understaffed", name: "Insufficient staffing", cat: "Scheduling", def: "warning" },
+  { id: "unapproved", name: "Unapproved hours", cat: "Scheduling", def: "warning" },
+  { id: "unplanned", name: "Unplanned clock-ins", cat: "Time & Attendance", def: "warning" },
+  { id: "unsubmitted", name: "Unsubmitted time cards", cat: "Time & Attendance", def: "warning" },
+];
+
+const DEFAULT_ALERTS = {};
+ALERT_ITEMS.forEach((a) => { DEFAULT_ALERTS[a.id] = a.def; });
+
+// ============================================================
+// SHARED COMPONENTS (Kronto design language)
+// ============================================================
+
+// Chevron icon (Tabler-style)
+function Chevron({ expanded, size = 5 }) {
+  return (
+    <svg className={`w-${size} h-${size} text-[#525361] transition-transform duration-200 ${expanded ? "rotate-90" : ""}`} fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+    </svg>
+  );
+}
+
+// Kronto toggle (dark track)
+function KrontoToggle({ value, onChange }) {
+  return (
+    <button onClick={() => onChange(!value)} className="inline-block relative w-5 h-3 cursor-pointer">
+      <div className={`w-5 h-3 rounded-full border transition-colors duration-200 ${value ? "bg-gray-900 border-gray-900" : "bg-transparent border-gray-900"}`} />
+      <div className={`absolute top-0.5 w-2 h-2 rounded-full transition-transform duration-200 ${value ? "bg-white translate-x-2.5 left-0" : "bg-gray-900 translate-x-0 left-0.5"}`} />
+    </button>
+  );
+}
+
+// Three-way alert toggle
+function ThreeWay({ value, onChange }) {
+  const opts = [
+    { key: "warning", label: "Warning", bg: "bg-amber-500" },
+    { key: "violation", label: "Violation", bg: "bg-[#dd1b0a]" },
+    { key: "off", label: "Off", bg: "bg-[#8e8e8f]" },
+  ];
+  return (
+    <div className="flex bg-gray-100 rounded-md p-0.5 gap-0.5">
+      {opts.map((o) => (
+        <button key={o.key} onClick={() => onChange(o.key)} className={`px-2.5 py-1 rounded text-[12px] font-medium transition ${value === o.key ? `${o.bg} text-white` : "text-[#8e8e8f] hover:text-[#525361]"}`}>
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Settings field row (Kronto style)
+function FieldRow({ label, children }) {
+  return (
+    <div className="flex items-center justify-between py-1 min-h-[32px]">
+      <span className="text-[16px] text-[#28292D]">{label}</span>
+      <div className="text-right max-w-[50%]">{children}</div>
+    </div>
+  );
+}
+
+// ============================================================
+// PROGRESS BAR
+// ============================================================
+function ProgressBar({ currentStep, completedSteps, onStepClick }) {
+  return (
+    <div className="fixed bottom-0 left-0 right-0 bg-white border-t border-[#b9babf] px-6 py-3 z-50" style={{ fontFamily: "Inter, sans-serif" }}>
+      <div className="max-w-5xl mx-auto flex items-center justify-between">
+        {STEPS.map((step, idx) => {
+          const isActive = idx === currentStep;
+          const isDone = completedSteps.has(idx);
+          const isClickable = isDone && !isActive;
+          const isFuture = idx > currentStep && !isDone;
+          return (
+            <div key={step.key} className="flex items-center flex-1">
+              <button onClick={() => isClickable && onStepClick(idx)} disabled={!isClickable} className={`flex flex-col items-center gap-1 transition-all ${isClickable ? "cursor-pointer hover:scale-105" : "cursor-default"} ${isFuture ? "opacity-30" : ""}`}>
+                <div className={`w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold transition-all ${isActive ? "text-white ring-2 ring-blue-200" : isDone ? "bg-green-500 text-white" : "bg-gray-200 text-[#8e8e8f]"}`} style={isActive ? { backgroundColor: BRAND } : {}}>
+                  {isDone && !isActive ? (
+                    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
+                  ) : idx + 1}
+                </div>
+                <span className={`text-[10px] font-medium ${isActive ? "text-[#0156ff]" : isDone ? "text-green-600" : "text-[#8e8e8f]"}`}>{step.label}</span>
+              </button>
+              {idx < STEPS.length - 1 && <div className={`flex-1 h-0.5 mx-1.5 mt-[-16px] ${isDone ? "bg-green-300" : "bg-gray-200"}`} />}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// GUIDANCE PANEL
+// ============================================================
+function GuidancePanel({ step, extraNudge, onDone, onBack, doneDisabled }) {
+  const g = GUIDANCE[step];
+  const nudge = extraNudge || g.nudge;
+  return (
+    <div className="fixed top-16 right-4 w-72 bg-white rounded-xl shadow-lg border border-[#b9babf] z-40 overflow-hidden" style={{ fontFamily: "Inter, sans-serif" }}>
+      <div className="px-4 py-2.5" style={{ backgroundColor: BRAND }}>
+        <h3 className="text-white text-[14px] font-bold">{g.title}</h3>
+      </div>
+      <div className="p-4 space-y-3">
+        <p className="text-[14px] text-[#525361] leading-relaxed">{g.instruction}</p>
+        {nudge && (
+          <div className="flex items-start gap-2 bg-amber-50 border border-amber-200 rounded-md p-2.5">
+            <svg className="w-3.5 h-3.5 text-amber-500 mt-0.5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+            <p className="text-[12px] text-amber-800">{nudge}</p>
+          </div>
+        )}
+        <div className="flex items-center justify-between pt-1">
+          {onBack ? <button onClick={onBack} className="text-[12px] text-[#525361] hover:text-[#28292D]">Back</button> : <div />}
+          <button onClick={onDone} disabled={doneDisabled} className={`px-4 py-1.5 rounded-md text-[12px] font-bold transition ${doneDisabled ? "bg-gray-200 text-[#8e8e8f] cursor-not-allowed" : "text-white hover:opacity-90"}`} style={doneDisabled ? {} : { backgroundColor: BRAND }}>
+            {step === 5 ? "Done" : "Done, next step →"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// APP SHELL (Kronto nav)
+// ============================================================
+function AppShell({ route, children }) {
+  const navItems = ["Schedule", "Time Cards", "Team", "Organization", "Settings", "Reports"];
+  const activeNav = route.startsWith("/organization") ? "Organization" : route === "/settings" ? "Settings" : "";
+  return (
+    <div className="min-h-screen bg-gray-50 pb-20" style={{ fontFamily: "Inter, sans-serif", color: "#28292D", WebkitFontSmoothing: "antialiased" }}>
+      <div className="bg-white border-b border-[#b9babf] px-4">
+        <div className="flex items-center justify-between h-12">
+          <div className="flex items-center gap-6">
+            <span className="text-[18px] font-bold" style={{ color: BRAND }}>Kronto</span>
+            <nav className="flex gap-0.5">
+              {navItems.map((item) => (
+                <span key={item} className={`px-3 py-1.5 text-[14px] rounded-md ${item === activeNav ? "font-bold" : "text-[#525361]"}`} style={item === activeNav ? { color: BRAND, backgroundColor: "#0156ff0d" } : {}}>
+                  {item}
+                </span>
+              ))}
+            </nav>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-[14px] text-[#525361]">Compass Coffee</span>
+            <div className="w-7 h-7 rounded-full flex items-center justify-center text-[12px] font-bold text-white" style={{ backgroundColor: BRAND }}>J</div>
+          </div>
+        </div>
+      </div>
+      <div className="px-4 py-2 text-[14px] text-[#8e8e8f]">
+        {route === "/organization/jobs" && "Organization > Jobs"}
+        {route === "/settings" && "Settings"}
+      </div>
+      <div className="px-4">{children}</div>
+    </div>
+  );
+}
+
+// ============================================================
+// SETTINGS SECTION (Kronto accordion)
+// ============================================================
+function SettingsSection({ title, expanded, onToggle, highlighted, first, children }) {
+  return (
+    <div className={`${first ? "" : "border-t"} border-[#b9babf] ${highlighted ? "bg-blue-50/30" : ""}`}>
+      <button onClick={onToggle} className="w-full flex items-center gap-1 cursor-pointer select-none py-2 hover:opacity-80">
+        <Chevron expanded={expanded} />
+        <h3 className="text-[20px] font-bold text-[#28292D]">{title}</h3>
+      </button>
+      {expanded && <div className="pb-4 ml-4">{children}</div>}
+    </div>
+  );
+}
+
+// ============================================================
+// ROLES PAGE
+// ============================================================
+function RolesPage({ roles, onToggle }) {
+  return (
+    <div className="max-w-4xl">
+      <div className="flex items-center justify-between mb-4">
+        <h1 className="text-[20px] font-bold">Jobs & Positions</h1>
+        <button className="h-7 px-3 rounded-[10px] text-white text-[12px] font-bold hover:opacity-90" style={{ backgroundColor: BRAND }}>Add Role</button>
+      </div>
+      <div className="bg-white border border-[#b9babf] rounded-xl overflow-hidden">
+        <table className="w-full">
+          <thead><tr className="border-b border-[#b9babf] text-left text-[14px] text-[#525361]">
+            <th className="px-4 py-2 font-medium">Role</th>
+            <th className="px-4 py-2 font-medium text-center">Tip Eligible</th>
+            <th className="px-4 py-2 font-medium text-center">Desktop Access</th>
+            <th className="px-4 py-2 font-medium text-center">Break Rules</th>
+            <th className="px-4 py-2"></th>
+          </tr></thead>
+          <tbody>
+            {roles.map((role, i) => (
+              <tr key={role.id} className={`${i > 0 ? "border-t border-gray-100" : ""} hover:bg-gray-50 transition-colors`}>
+                <td className="px-4 py-2.5 text-[16px] font-medium">{role.name}</td>
+                <td className="px-4 py-2.5 text-center"><KrontoToggle value={role.tipEligible} onChange={() => onToggle(role.id, "tipEligible")} /></td>
+                <td className="px-4 py-2.5 text-center"><KrontoToggle value={role.desktopAccess} onChange={() => onToggle(role.id, "desktopAccess")} /></td>
+                <td className="px-4 py-2.5 text-center">
+                  <span className={`inline-flex px-2 py-0.5 rounded-[16px] text-[12px] font-bold ${role.breakRulesConfigured ? "bg-green-100 text-green-700" : "bg-amber-100 text-amber-700"}`}>
+                    {role.breakRulesConfigured ? "Configured" : "Not configured"}
+                  </span>
+                </td>
+                <td className="px-4 py-2.5 text-right">
+                  <button className="text-[12px] font-bold hover:opacity-80" style={{ color: BRAND }}>Configure</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// SETTINGS PAGE
+// ============================================================
+function SettingsPage({ activeSection, data, onChange }) {
+  const [expanded, setExpanded] = useState({});
+
+  useEffect(() => {
+    if (activeSection) {
+      setExpanded(() => {
+        const next = {};
+        if (activeSection === "pay") { next.pay = true; next.timeAndAttendance = true; }
+        else if (activeSection === "alerts") { next.alerts = true; }
+        else { next[activeSection] = true; }
+        return next;
+      });
+    }
+  }, [activeSection]);
+
+  const toggle = (key) => setExpanded((p) => ({ ...p, [key]: !p[key] }));
+  const hl = (key) => {
+    if (activeSection === "pay") return key === "pay" || key === "timeAndAttendance";
+    if (activeSection === "alerts") return key === "alerts";
+    return key === activeSection;
+  };
+
+  const revealedPins = data._revealedPins || new Set();
+  const togglePin = (id) => {
+    const next = new Set(revealedPins);
+    next.has(id) ? next.delete(id) : next.add(id);
+    onChange({ _revealedPins: next });
+  };
+
+  const allSections = [
+    { key: "general", title: "General" },
+    { key: "clocking", title: "Clocking" },
+    { key: "scheduling", title: "Scheduling" },
+    { key: "timeOff", title: "Time Off" },
+    { key: "pay", title: "Pay" },
+    { key: "timeAndAttendance", title: "Time & Attendance" },
+    { key: "tips", title: "Tips" },
+    { key: "alerts", title: "Alerts" },
+    { key: "career", title: "Career" },
+    { key: "reports", title: "Reports" },
+    { key: "holidaysAndEvents", title: "Holidays & Events" },
+    { key: "access", title: "Access" },
+    { key: "documents", title: "Documents" },
+  ];
+
+  const renderContent = (key) => {
+    switch (key) {
+      case "general":
+        return (
+          <div className="space-y-2">
+            {[
+              { label: "Weekly overtime starts after", ek: "weeklyOtEnabled", vk: "weeklyOt" },
+              { label: "Weekly double overtime starts after", ek: "weeklyDoubleOtEnabled", vk: "weeklyDoubleOt" },
+              { label: "Daily overtime starts after", ek: "dailyOtEnabled", vk: "dailyOt" },
+              { label: "Daily double overtime starts after", ek: "dailyDoubleOtEnabled", vk: "dailyDoubleOt" },
+            ].map((f) => (
+              <FieldRow key={f.ek} label={f.label}>
+                <div className="flex items-center gap-2">
+                  <input type="number" value={data.overtime?.[f.vk] || ""} onChange={(e) => onChange({ overtime: { ...data.overtime, [f.vk]: e.target.value } })} disabled={!data.overtime?.[f.ek]} className="w-20 px-3 py-1 text-[16px] border border-gray-300 rounded-md text-center disabled:opacity-30 focus:outline-none" placeholder="—" />
+                  <span className="text-[14px] text-[#8e8e8f]">hrs</span>
+                  <KrontoToggle value={data.overtime?.[f.ek] || false} onChange={(v) => onChange({ overtime: { ...data.overtime, [f.ek]: v } })} />
+                </div>
+              </FieldRow>
+            ))}
+          </div>
+        );
+
+      case "clocking":
+        return (
+          <div className="space-y-4">
+            <FieldRow label="Clock-in method">
+              <div className="flex gap-1.5">
+                {[{ key: "phone", label: "Phone" }, { key: "tablet", label: "Tablet" }, { key: "both", label: "Both" }].map((opt) => (
+                  <button key={opt.key} onClick={() => onChange({ clockinMethod: opt.key })} className={`h-6 px-2.5 py-1 text-[12px] font-bold rounded-[16px] border transition ${data.clockinMethod === opt.key ? "text-white border-transparent" : "bg-white text-[#525361] border-[#b9babf] hover:bg-gray-50"}`} style={data.clockinMethod === opt.key ? { backgroundColor: BRAND } : {}}>
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </FieldRow>
+            <FieldRow label="Require photo on clock-in"><KrontoToggle value={data.photoRequired !== false} onChange={(v) => onChange({ photoRequired: v })} /></FieldRow>
+            <FieldRow label="Require geofencing"><KrontoToggle value={data.geofencing || false} onChange={(v) => onChange({ geofencing: v })} /></FieldRow>
+            {(data.clockinMethod === "tablet" || data.clockinMethod === "both") && (
+              <div className="mt-3">
+                <p className="text-[12px] font-bold text-[#525361] mb-2">Employee PINs (auto-generated)</p>
+                <div className="space-y-1">
+                  {MOCK_EMPLOYEES.map((e) => (
+                    <div key={e.id} className="flex items-center justify-between py-1 min-h-[28px]">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[14px] text-[#28292D]">{e.name}</span>
+                        <span className="text-[12px] text-[#8e8e8f]">{e.role}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-[14px] tracking-widest text-[#28292D]">{revealedPins.has(e.id) ? e.pin : "••••"}</span>
+                        <button onClick={() => togglePin(e.id)} className="text-[#8e8e8f] hover:text-[#525361]">
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M2.036 12.322a1.012 1.012 0 010-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /></svg>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+
+      case "alerts":
+        return (
+          <div className="space-y-3">
+            {["Compliance", "Scheduling", "Time & Attendance"].map((cat) => (
+              <div key={cat}>
+                <h4 className="text-[12px] font-bold text-[#8e8e8f] uppercase tracking-wide mb-1.5">{cat}</h4>
+                <div className="space-y-1">
+                  {ALERT_ITEMS.filter((a) => a.cat === cat).map((alert) => (
+                    <div key={alert.id} className={`flex items-center justify-between py-1.5 min-h-[32px] ${(data.alertLevels?.[alert.id] || alert.def) === "off" ? "opacity-40" : ""}`}>
+                      <span className="text-[16px] text-[#28292D]">{alert.name}</span>
+                      <ThreeWay value={data.alertLevels?.[alert.id] || alert.def} onChange={(v) => onChange({ alertLevels: { ...data.alertLevels, [alert.id]: v } })} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+
+      case "pay":
+        return (
+          <div className="space-y-2">
+            <FieldRow label="Pay period length">
+              <select value={data.pay?.periodLength || "biweekly"} onChange={(e) => onChange({ pay: { ...data.pay, periodLength: e.target.value } })} className="w-48 px-3 py-1 text-[16px] border border-gray-300 rounded-md bg-white focus:outline-none">
+                <option value="weekly">Weekly</option><option value="biweekly">Every 2 weeks</option><option value="semimonthly">1st and 15th</option><option value="monthly">Monthly</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Pay period start date">
+              <input type="date" value={data.pay?.startDate || ""} onChange={(e) => onChange({ pay: { ...data.pay, startDate: e.target.value } })} className="w-48 px-3 py-1 text-[16px] border border-gray-300 rounded-md focus:outline-none" />
+            </FieldRow>
+            <FieldRow label="Payroll provider">
+              <select className="w-48 px-3 py-1 text-[16px] border border-gray-300 rounded-md bg-white focus:outline-none"><option>Default</option><option>Rippling</option></select>
+            </FieldRow>
+          </div>
+        );
+
+      case "timeAndAttendance":
+        return (
+          <div className="space-y-2">
+            <div className="py-1.5 text-[14px] text-[#525361] border-b border-gray-100 mb-2">
+              Default: Each team member's manager approves time cards before payroll export.
+            </div>
+            <FieldRow label="Who approves time cards">
+              <select value={data.pay?.approvalType || "manager"} onChange={(e) => onChange({ pay: { ...data.pay, approvalType: e.target.value } })} className="w-48 px-3 py-1 text-[16px] border border-gray-300 rounded-md bg-white focus:outline-none">
+                <option value="manager">Manager</option><option value="approver_group">Approver group</option><option value="both">Both</option>
+              </select>
+            </FieldRow>
+            <FieldRow label="Auto-approve time cards"><KrontoToggle value={data.pay?.autoApprove || false} onChange={(v) => onChange({ pay: { ...data.pay, autoApprove: v } })} /></FieldRow>
+            <FieldRow label="Require timecard submission"><KrontoToggle value={true} onChange={() => {}} /></FieldRow>
+          </div>
+        );
+
+      case "tips":
+        return (
+          <div className="space-y-3">
+            <FieldRow label="Do you pool tips?">
+              <div className="flex gap-1.5">
+                {[{ key: true, label: "Yes" }, { key: false, label: "No" }].map((opt) => (
+                  <button key={String(opt.key)} onClick={() => {
+                    if (opt.key) onChange({ tips: { ...data.tips, poolTips: true, selectedRoles: (data.roles || MOCK_ROLES).filter((r) => r.tipEligible).map((r) => r.id) } });
+                    else onChange({ tips: { ...data.tips, poolTips: false } });
+                  }} className={`h-6 px-2.5 py-1 text-[12px] font-bold rounded-[16px] border transition ${data.tips?.poolTips === opt.key ? "text-white border-transparent" : "bg-white text-[#525361] border-[#b9babf]"}`} style={data.tips?.poolTips === opt.key ? { backgroundColor: BRAND } : {}}>
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </FieldRow>
+            {data.tips?.poolTips === true && (
+              <>
+                <div>
+                  <p className="text-[14px] text-[#525361] mb-1.5">Participating roles:</p>
+                  {(data.roles || MOCK_ROLES).filter((r) => r.tipEligible).map((role) => (
+                    <label key={role.id} className="flex items-center gap-2 py-0.5 cursor-pointer">
+                      <input type="checkbox" checked={(data.tips?.selectedRoles || []).includes(role.id)} onChange={() => {
+                        const cur = data.tips?.selectedRoles || [];
+                        const next = cur.includes(role.id) ? cur.filter((id) => id !== role.id) : [...cur, role.id];
+                        onChange({ tips: { ...data.tips, selectedRoles: next } });
+                      }} className="w-3.5 h-3.5 rounded border-gray-300" style={{ accentColor: BRAND }} />
+                      <span className="text-[16px]">{role.name}</span>
+                    </label>
+                  ))}
+                </div>
+                <FieldRow label="Distribution frequency">
+                  <select value={data.tips?.frequency || "per_shift"} onChange={(e) => onChange({ tips: { ...data.tips, frequency: e.target.value } })} className="w-48 px-3 py-1 text-[16px] border border-gray-300 rounded-md bg-white focus:outline-none">
+                    <option value="per_shift">Per shift</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="per_pay_period">Per pay period</option>
+                  </select>
+                </FieldRow>
+              </>
+            )}
+            {data.tips?.poolTips === false && (
+              <p className="text-[14px] text-[#8e8e8f] py-1">Got it — you do not need Kronto to manage your tips. You can set up tip sharing rules anytime in Settings &rsaquo; Tips.</p>
+            )}
+          </div>
+        );
+
+      default:
+        return <p className="text-[14px] text-[#8e8e8f] py-1">Settings for this section.</p>;
+    }
+  };
+
+  return (
+    <div className="max-w-4xl">
+      <h1 className="text-[20px] font-bold mb-4">Settings</h1>
+      <div className="bg-white border border-[#b9babf] rounded-xl px-4">
+        {allSections.map((s, i) => (
+          <SettingsSection key={s.key} title={s.title} expanded={!!expanded[s.key]} onToggle={() => toggle(s.key)} highlighted={hl(s.key)} first={i === 0}>
+            {renderContent(s.key)}
+          </SettingsSection>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// REVIEW OVERLAY
+// ============================================================
+function ReviewOverlay({ data, onEdit, onFinish }) {
+  const roles = data.roles || MOCK_ROLES;
+  const ot = data.overtime || {};
+  const alerts = data.alertLevels || DEFAULT_ALERTS;
+  const counts = { warning: 0, violation: 0, off: 0 };
+  Object.values(alerts).forEach((l) => { counts[l] = (counts[l] || 0) + 1; });
+  const periodLabels = { weekly: "Weekly", biweekly: "Every 2 weeks", semimonthly: "1st and 15th", monthly: "Monthly" };
+
+  const sections = [
+    { title: "Roles & Positions", step: 0, summary: `${roles.length} roles: ${roles.map((r) => r.name).join(", ")}` },
+    { title: "Clock-in Method", step: 1, summary: { phone: "Phone App", tablet: "Shared Tablet", both: "Phone + Tablet" }[data.clockinMethod] || "Not configured" },
+    { title: "Overtime Rules", step: 2, summary: [ot.weeklyOtEnabled && `Weekly OT at ${ot.weeklyOt || 40}hrs`, ot.dailyOtEnabled && `Daily OT at ${ot.dailyOt}hrs`].filter(Boolean).join(", ") || "Weekly OT at 40hrs" },
+    { title: "Alerts", step: 3, summary: `${counts.violation} violations · ${counts.warning} warnings · ${counts.off} off` },
+    { title: "Pay Period & Approvals", step: 4, summary: `${periodLabels[data.pay?.periodLength] || "Every 2 weeks"} — Manager approves` },
+    { title: "Tips", step: 5, summary: data.tips?.poolTips ? "Pooled tips" : "Not managed through Kronto" },
+  ];
+
+  return (
+    <div className="fixed inset-0 bg-black/30 z-50 flex items-center justify-center p-4" style={{ fontFamily: "Inter, sans-serif" }}>
+      <div className="bg-white rounded-xl shadow-lg border border-[#b9babf] max-w-xl w-full max-h-[80vh] overflow-auto">
+        <div className="px-6 py-4 border-b border-[#b9babf]">
+          <h2 className="text-[20px] font-bold text-[#28292D]">Review & Confirm</h2>
+          <p className="text-[14px] text-[#525361] mt-0.5">Review everything and click Get Started when you're ready.</p>
+        </div>
+        <div className="px-6 py-4 space-y-3">
+          {sections.map((s) => (
+            <div key={s.title} className="flex items-center justify-between py-2 border-b border-gray-100 last:border-0">
+              <div>
+                <h3 className="text-[16px] font-bold text-[#28292D]">{s.title}</h3>
+                <p className="text-[14px] text-[#525361]">{s.summary}</p>
+              </div>
+              <button onClick={() => onEdit(s.step)} className="text-[12px] font-bold hover:opacity-80" style={{ color: BRAND }}>Edit</button>
+            </div>
+          ))}
+        </div>
+        <div className="px-6 py-4 border-t border-[#b9babf] flex justify-end">
+          <button onClick={onFinish} className="h-8 px-6 rounded-md text-[14px] font-bold text-white hover:opacity-90 transition" style={{ backgroundColor: BRAND }}>Get Started</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================
+// COMPLETION TOAST
+// ============================================================
+function CompletionToast() {
+  return (
+    <div className="fixed top-4 left-1/2 -translate-x-1/2 bg-green-600 text-white px-5 py-2.5 rounded-xl shadow-lg z-50 flex items-center gap-2" style={{ fontFamily: "Inter, sans-serif" }}>
+      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" /></svg>
+      <span className="text-[14px] font-bold">You're all set! Build your first schedule to get started.</span>
+    </div>
+  );
+}
+
+// ============================================================
+// MAIN WIZARD
+// ============================================================
+function SetupWizard() {
+  const [step, setStep] = useState(0);
+  const [completed, setCompleted] = useState(new Set());
+  const [showReview, setShowReview] = useState(false);
+  const [isFinished, setIsFinished] = useState(false);
+  const [data, setData] = useState({
+    roles: MOCK_ROLES,
+    clockinMethod: null,
+    overtime: { weeklyOt: 40, weeklyOtEnabled: true, weeklyDoubleOt: "", weeklyDoubleOtEnabled: false, dailyOt: "", dailyOtEnabled: false, dailyDoubleOt: "", dailyDoubleOtEnabled: false },
+    alertLevels: { ...DEFAULT_ALERTS },
+    pay: { periodLength: "biweekly", startDate: "", approvalType: "manager", autoApprove: false },
+    tips: { poolTips: null, selectedRoles: [], frequency: "per_shift" },
+    photoRequired: true,
+    geofencing: false,
+    _revealedPins: new Set(),
+  });
+
+  const update = useCallback((partial) => setData((prev) => ({ ...prev, ...partial })), []);
+
+  const goNext = useCallback(() => {
+    setCompleted((prev) => new Set([...prev, step]));
+    if (step < 5) setStep(step + 1);
+    else if (step === 5) { setCompleted((prev) => new Set([...prev, step])); setShowReview(true); setStep(6); }
+  }, [step]);
+
+  const goBack = useCallback(() => { if (step > 0) setStep(step - 1); }, [step]);
+  const goToStep = useCallback((s) => { setShowReview(false); setStep(s); }, []);
+  const finish = useCallback(() => { setShowReview(false); setIsFinished(true); }, []);
+
+  const currentRoute = STEPS[step]?.route || "/settings";
+  const currentSection = STEPS[step]?.section || null;
+  const hasNoBrakes = (data.roles || []).some((r) => !r.breakRulesConfigured);
+  const nudge = step === 0 && hasNoBrakes ? "Most states require a 30-minute unpaid break after 5 hours. We recommend configuring break rules for each role." : null;
+
+  const toggleRole = (id, field) => {
+    update({ roles: (data.roles || []).map((r) => (r.id === id ? { ...r, [field]: !r[field] } : r)) });
+  };
+
+  if (isFinished) {
+    return (
+      <AppShell route="/schedule">
+        <CompletionToast />
+        <div className="max-w-4xl pt-8 text-center">
+          <h1 className="text-[20px] font-bold mb-2">Schedule</h1>
+          <p className="text-[14px] text-[#525361]">Your schedule page — ready for your first week.</p>
+          <div className="mt-6 bg-white border border-[#b9babf] rounded-xl p-12 text-[#8e8e8f] text-[14px]">[Schedule builder]</div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  return (
+    <>
+      <AppShell route={currentRoute}>
+        {currentRoute === "/organization/jobs" && <RolesPage roles={data.roles || MOCK_ROLES} onToggle={toggleRole} />}
+        {currentRoute === "/settings" && <SettingsPage activeSection={currentSection} data={data} onChange={update} />}
+      </AppShell>
+
+      {step < 6 && <GuidancePanel step={step} extraNudge={nudge} onDone={goNext} onBack={step > 0 ? goBack : null} doneDisabled={step === 0 && (data.roles || []).length === 0} />}
+      {showReview && <ReviewOverlay data={data} onEdit={goToStep} onFinish={finish} />}
+      <ProgressBar currentStep={step} completedSteps={completed} onStepClick={goToStep} />
+    </>
+  );
+}
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<SetupWizard />);
+  </script>
+</body>
+</html>
